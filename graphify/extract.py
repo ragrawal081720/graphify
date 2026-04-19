@@ -1500,6 +1500,64 @@ def extract_dart(path: Path) -> dict:
     return {"nodes": nodes, "edges": edges}
 
 
+# ── SQL extractor (regex-based, Sybase ASE / T-SQL) ──────────────────────────
+
+def extract_sql(path: Path) -> dict:
+    """Extract tables, views, procedures, functions, and triggers from a .sql file (Sybase ASE T-SQL)."""
+    try:
+        src = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return {"error": f"cannot read {path}"}
+
+    file_nid = _make_id(str(path))
+    nodes = [{"id": file_nid, "label": path.name, "file_type": "code",
+              "source_file": str(path), "source_location": None}]
+    edges = []
+    defined: set[str] = set()
+
+    _CREATE_PATTERNS = [
+        (r"CREATE\s+TABLE\s+(?:\w+\.)?(\w+)",               "table"),
+        (r"CREATE\s+VIEW\s+(?:\w+\.)?(\w+)",                 "view"),
+        (r"CREATE\s+(?:PROCEDURE|PROC)\s+(?:\w+\.)?(\w+)",  "procedure"),
+        (r"CREATE\s+FUNCTION\s+(?:\w+\.)?(\w+)",             "function"),
+        (r"CREATE\s+TRIGGER\s+(?:\w+\.)?(\w+)",              "trigger"),
+    ]
+
+    def _lineno(pos: int) -> str:
+        return f"L{src[:pos].count(chr(10)) + 1}"
+
+    for pattern, node_type in _CREATE_PATTERNS:
+        for m in re.finditer(pattern, src, re.IGNORECASE):
+            name = m.group(1)
+            nid = _make_id(str(path), name)
+            if nid not in defined:
+                nodes.append({"id": nid, "label": name, "file_type": "code",
+                              "node_type": node_type,
+                              "source_file": str(path),
+                              "source_location": _lineno(m.start())})
+                edges.append({"source": file_nid, "target": nid, "relation": "defines",
+                              "confidence": "EXTRACTED", "confidence_score": 1.0,
+                              "source_file": str(path), "source_location": None, "weight": 1.0})
+                defined.add(nid)
+
+    _EXEC_SKIP = {"AS", "IMMEDIATE", "TRAN", "TRANSACTION", "STRING"}
+    for m in re.finditer(r"\bEXEC(?:UTE)?\s+(?:\w+\.)?(\w+)", src, re.IGNORECASE):
+        name = m.group(1)
+        if name.upper() in _EXEC_SKIP:
+            continue
+        tgt_nid = _make_id(name)
+        if tgt_nid not in defined:
+            nodes.append({"id": tgt_nid, "label": name, "file_type": "code",
+                          "source_file": str(path), "source_location": None})
+            defined.add(tgt_nid)
+        edges.append({"source": file_nid, "target": tgt_nid, "relation": "calls",
+                      "confidence": "INFERRED", "confidence_score": 0.8,
+                      "source_file": str(path), "source_location": _lineno(m.start()),
+                      "weight": 1.0})
+
+    return {"nodes": nodes, "edges": edges}
+
+
 def extract_verilog(path: Path) -> dict:
     """Extract modules, functions, tasks, package imports, and instantiations from .v/.sv files."""
     try:
@@ -3135,6 +3193,7 @@ def extract(paths: list[Path], cache_root: Path | None = None) -> dict:
         ".vue": extract_js,
         ".svelte": extract_js,
         ".dart": extract_dart,
+        ".sql": extract_sql,
         ".v": extract_verilog,
         ".sv": extract_verilog,
     }

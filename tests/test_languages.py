@@ -1,11 +1,11 @@
-"""Tests for language extractors: Java, C, C++, Ruby, C#, Kotlin, Scala, PHP, Swift, Go, Julia."""
+"""Tests for language extractors: Java, C, C++, Ruby, C#, Kotlin, Scala, PHP, Swift, Go, Julia, SQL."""
 from __future__ import annotations
 from pathlib import Path
 import pytest
 from graphify.extract import (
     extract_java, extract_c, extract_cpp, extract_ruby,
     extract_csharp, extract_kotlin, extract_scala, extract_php,
-    extract_swift, extract_go, extract_julia,
+    extract_swift, extract_go, extract_julia, extract_sql,
 )
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -560,3 +560,44 @@ def test_julia_no_dangling_edges():
     node_ids = {n["id"] for n in r["nodes"]}
     for e in r["edges"]:
         assert e["source"] in node_ids, f"Dangling source: {e}"
+
+
+# ── SQL (Sybase ASE) ──────────────────────────────────────────────────────────
+
+def test_sql_no_error():
+    r = extract_sql(FIXTURES / "sample.sql")
+    assert "error" not in r
+
+def test_sql_finds_table():
+    r = extract_sql(FIXTURES / "sample.sql")
+    assert any(n["label"] == "Orders" for n in r["nodes"])
+
+def test_sql_finds_view():
+    r = extract_sql(FIXTURES / "sample.sql")
+    assert any(n["label"] == "ActiveOrders" for n in r["nodes"])
+
+def test_sql_finds_procedure():
+    r = extract_sql(FIXTURES / "sample.sql")
+    assert any(n["label"] == "PlaceOrder" for n in r["nodes"])
+
+def test_sql_finds_function():
+    r = extract_sql(FIXTURES / "sample.sql")
+    assert any(n["label"] == "OrderCount" for n in r["nodes"])
+
+def test_sql_finds_trigger():
+    r = extract_sql(FIXTURES / "sample.sql")
+    assert any(n["label"] == "AfterOrderInsert" for n in r["nodes"])
+
+def test_sql_defines_edges():
+    r = extract_sql(FIXTURES / "sample.sql")
+    assert any(e["relation"] == "defines" for e in r["edges"])
+
+def test_sql_exec_calls():
+    r = extract_sql(FIXTURES / "sample.sql")
+    assert any(e["relation"] == "calls" for e in r["edges"])
+
+def test_sql_no_dangling_edges():
+    r = extract_sql(FIXTURES / "sample.sql")
+    ids = {n["id"] for n in r["nodes"]}
+    for e in r["edges"]:
+        assert e["source"] in ids, f"Dangling source: {e}"
